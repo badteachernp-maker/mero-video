@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ne">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Mero Video</title>
+<meta name="theme-color" content="#0b0b12">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+body{margin:0;padding:16px;font-family:system-ui,sans-serif;background:#111;color:#eee}
+main{max-width:720px;margin:auto}
+form{display:flex;gap:8px;margin-bottom:12px}
+input{flex:1;min-width:0;padding:10px;border-radius:8px;border:1px solid #444;background:#222;color:#eee}
+button{padding:10px 14px;border:0;border-radius:8px;background:#0a7;color:#fff}
+iframe{width:100%;aspect-ratio:16/9;border:0;display:none}
+.item{display:flex;gap:10px;margin:12px 0;width:100%;background:none;padding:0;text-align:left;color:#eee}
+.item img{width:140px;border-radius:8px}
+small{color:#aaa}
+body{background:linear-gradient(160deg,#1c1433,#0b0b12 45%) fixed;min-height:100vh}
+h2{color:#ffd76a}
+button{background:#6c4cff;font-weight:600}
+input{border-radius:24px}
+iframe{border-radius:14px}
+nav{display:flex;gap:8px;overflow-x:auto}
+nav button{white-space:nowrap;background:#ffffff1a}
+.row{background:#ffffff0d;border-radius:12px;padding:8px;margin:10px 0}
+.row .item{margin:0 0 8px}
+</style>
+</head>
+<body>
+<main>
+<h2>Mero Video</h2>
+<form id="keyForm"><input id="key" type="password" placeholder="YouTube API key"><button>Save</button></form>
+<form id="searchForm"><input id="q" placeholder="Search wa YouTube link" required><button>Khoj</button></form>
+<iframe id="player" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
+<nav><button data-tab="fav">★ Favourite</button><button data-tab="later">Watch later</button><button data-tab="hist">History</button></nav>
+<p id="msg"></p>
+<div id="list"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const store = {
+  get(){ try { return localStorage.getItem('ytkey') || ''; } catch { return ''; } },
+  set(v){ try { localStorage.setItem('ytkey', v); } catch {} }
+};
+$('key').value = store.get();
+$('keyForm').onsubmit = e => { e.preventDefault(); store.set($('key').value.trim()); $('msg').textContent = 'Key save bhayo.'; };
+
+const load = k => { try { return JSON.parse(localStorage.getItem(k)) || []; } catch { return []; } };
+const lists = { fav: load('fav'), later: load('later'), hist: load('hist') };
+const persist = k => { try { localStorage.setItem(k, JSON.stringify(lists[k])); } catch {} };
+let tab = '';
+
+function add(k, v){
+  lists[k] = [v, ...lists[k].filter(x => x.id !== v.id)].slice(0, 50);
+  persist(k);
+}
+function play(v){
+  $('player').src = 'https://www.youtube.com/embed/' + encodeURIComponent(v.id) + '?autoplay=1&playsinline=1';
+  $('player').style.display = 'block';
+  add('hist', v);
+  scrollTo({top:0, behavior:'smooth'});
+}
+function btn(label, fn){
+  const b = document.createElement('button');
+  b.textContent = label; b.onclick = fn; return b;
+}
+function card(v){
+  const row = document.createElement('div'); row.className = 'row';
+  const b = btn('', () => play(v)); b.className = 'item';
+  const img = document.createElement('img');
+  img.src = 'https://i.ytimg.com/vi/' + encodeURIComponent(v.id) + '/mqdefault.jpg'; img.alt = '';
+  const text = document.createElement('div');
+  const title = document.createElement('div'); title.textContent = v.title;
+  const ch = document.createElement('small'); ch.textContent = v.channel;
+  text.append(title, ch); b.append(img, text);
+  const actions = document.createElement('nav');
+  actions.append(
+    btn('★ Favourite', () => { add('fav', v); $('msg').textContent = 'Favourite ma thapiyo.'; }),
+    btn('+ Watch later', () => { add('later', v); $('msg').textContent = 'Watch later ma thapiyo.'; })
+  );
+  if (tab) actions.append(btn('Hataunus', () => {
+    lists[tab] = lists[tab].filter(x => x.id !== v.id); persist(tab); show(tab);
+  }));
+  row.append(b, actions); return row;
+}
+function show(k){
+  tab = k;
+  $('msg').textContent = lists[k].length ? '' : 'Ahile khali chha.';
+  $('list').replaceChildren(...lists[k].map(card));
+}
+document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => show(b.dataset.tab));
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+$('searchForm').onsubmit = async e => {
+  e.preventDefault();
+  const q = $('q').value.trim();
+  const link = q.match(/(?:youtu\.be\/|[?&]v=|shorts\/|live\/|embed\/)([\w-]{11})/);
+  if (link) return play({id:link[1], title:'Link bata: ' + link[1], channel:''});
+  const key = $('key').value.trim();
+  if (!key) { $('msg').textContent = 'Search garna API key chahinchha.'; return; }
+  $('msg').textContent = 'Khojdai...';
+  tab = '';
+  $('list').replaceChildren();
+  try {
+    const params = new URLSearchParams({part:'snippet', type:'video', videoEmbeddable:'true', maxResults:'15', q, key});
+    const res = await fetch('https://www.googleapis.com/youtube/v3/search?' + params);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error?.message || res.status);
+    $('msg').textContent = data.items.length ? '' : 'Kei bhetiyena.';
+    const clean = t => new DOMParser().parseFromString(t, 'text/html').body.textContent;
+    $('list').append(...data.items.map(v => card({id:v.id.videoId, title:clean(v.snippet.title), channel:v.snippet.channelTitle})));
+  } catch (err) {
+    $('msg').textContent = 'Error: ' + err.message;
+  }
+};
+</script>
+</body>
+</html>
